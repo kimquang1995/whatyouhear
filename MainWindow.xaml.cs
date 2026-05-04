@@ -46,8 +46,55 @@ namespace WhatYouHear
             _autoDetectTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
             _autoDetectTimer.Tick += AutoDetectTimer_Tick;
 
-            _outputDirectory = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+            LoadSettings();
+        }
+
+        // --- Settings Management ---
+        private string GetConfigFolder()
+        {
+            string folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "DKQ_WhatYouHear");
+            if (!Directory.Exists(folder)) Directory.CreateDirectory(folder);
+            return folder;
+        }
+
+        private void LoadSettings()
+        {
+            try
+            {
+                string configFile = Path.Combine(GetConfigFolder(), "settings.txt");
+                if (File.Exists(configFile))
+                {
+                    string[] lines = File.ReadAllLines(configFile);
+                    if (lines.Length > 0 && Directory.Exists(lines[0]))
+                    {
+                        _outputDirectory = lines[0];
+                    }
+                    if (lines.Length > 1 && bool.TryParse(lines[1], out bool isAuto))
+                    {
+                        AutoModeCheckBox.IsChecked = isAuto;
+                    }
+                }
+            }
+            catch { }
+
+            if (string.IsNullOrEmpty(_outputDirectory) || !Directory.Exists(_outputDirectory))
+            {
+                _outputDirectory = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+            }
             PathTextBox.Text = _outputDirectory;
+        }
+
+        private void SaveSettings()
+        {
+            try
+            {
+                string configFile = Path.Combine(GetConfigFolder(), "settings.txt");
+                File.WriteAllLines(configFile, new string[] { 
+                    _outputDirectory, 
+                    (AutoModeCheckBox.IsChecked == true).ToString() 
+                });
+            }
+            catch { }
         }
 
         // --- Custom Title Bar Logic ---
@@ -99,6 +146,7 @@ namespace WhatYouHear
                 RecordButton.Content = _isRecording ? "DỪNG THU ÂM" : "BẮT ĐẦU THU ÂM";
                 RecordButton.Background = _isRecording ? GetRedGradient() : GetGreenGradient();
             }
+            SaveSettings();
         }
 
         private void BrowseButton_Click(object sender, RoutedEventArgs e)
@@ -116,6 +164,7 @@ namespace WhatYouHear
                 {
                     _outputDirectory = dialog.SelectedPath;
                     PathTextBox.Text = _outputDirectory;
+                    SaveSettings();
                 }
             }
         }
