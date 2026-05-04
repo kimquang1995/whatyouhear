@@ -1,0 +1,382 @@
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Media;
+using System.Windows.Threading;
+using Microsoft.Win32;
+using NAudio.Wave;
+
+using MessageBox = System.Windows.MessageBox;
+using ColorConverter = System.Windows.Media.ColorConverter;
+using Color = System.Windows.Media.Color;
+
+namespace WhatYouHear
+{
+    public partial class MainWindow : Window
+    {
+        private WasapiLoopbackCapture? _capture;
+        private WaveFileWriter? _writer;
+        private string _outputDirectory = string.Empty;
+        private string _tempWavPath = string.Empty;
+        
+        // Manual mode
+        private bool _isRecording;
+        
+        // Auto mode
+        private bool _isAutoMode;
+        private bool _isListening;
+        private bool _isActuallyWriting;
+        private DateTime _lastAudioTime;
+        private readonly object _writeLock = new object();
+        private readonly DispatcherTimer _autoDetectTimer;
+
+        private readonly DispatcherTimer _timer;
+        private TimeSpan _timeRecorded;
+
+        public MainWindow()
+        {
+            InitializeComponent();
+            
+            _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+            _timer.Tick += Timer_Tick;
+
+            _autoDetectTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
+            _autoDetectTimer.Tick += AutoDetectTimer_Tick;
+
+            _outputDirectory = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+            PathTextBox.Text = _outputDirectory;
+        }
+
+        private void AutoModeCheckBox_Checked(object sender, RoutedEventArgs e)
+        {
+            _isAutoMode = AutoModeCheckBox.IsChecked == true;
+            if (_isAutoMode)
+            {
+                RecordButton.Content = _isListening ? "Dừng Auto Mai Phục" : "Bắt đầu Auto Mai Phục";
+                RecordButton.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString(_isListening ? "#E22134" : "#1DB954"));
+            }
+            else
+            {
+                RecordButton.Content = _isRecording ? "Dừng thu âm" : "Bắt đầu thu âm";
+                RecordButton.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString(_isRecording ? "#E22134" : "#1DB954"));
+            }
+        }
+
+        private void BrowseButton_Click(object sender, RoutedEventArgs e)
+        {
+            using (var dialog = new System.Windows.Forms.FolderBrowserDialog())
+            {
+                dialog.Description = "Chọn thư mục lưu file âm thanh";
+                dialog.UseDescriptionForTitle = true;
+                if (!string.IsNullOrEmpty(_outputDirectory) && Directory.Exists(_outputDirectory))
+                {
+                    dialog.SelectedPath = _outputDirectory;
+                }
+
+                if (dialog.ShowDialog() == System.Windows.Forms.DialogResult.OK)
+                {
+                    _outputDirectory = dialog.SelectedPath;
+                    PathTextBox.Text = _outputDirectory;
+                }
+            }
+        }
+
+        private void Timer_Tick(object? sender, EventArgs e)
+        {
+            _timeRecorded = _timeRecorded.Add(TimeSpan.FromSeconds(1));
+            TimerText.Text = _timeRecorded.ToString(@"hh\:mm\:ss");
+        }
+
+        private void RecordButton_Click(object sender, RoutedEventArgs e)
+        {
+            if (string.IsNullOrWhiteSpace(_outputDirectory) || !Directory.Exists(_outputDirectory))
+            {
+                MessageBox.Show("Vui lòng chọn thư mục lưu file trước khi thu âm!", "Thông báo", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            if (_isAutoMode)
+            {
+                if (!_isListening) StartListening();
+                else StopListening();
+            }
+            else
+            {
+                if (!_isRecording) StartRecording();
+                else StopRecording();
+            }
+        }
+
+        private void StartRecording()
+        {
+            try
+            {
+                _tempWavPath = Path.Combine(Path.GetTempPath(), $"temp_whatyouhear_{Guid.NewGuid()}.wav");
+                _capture = new WasapiLoopbackCapture();
+                _writer = new WaveFileWriter(_tempWavPath, _capture.WaveFormat);
+                _capture.DataAvailable += OnDataAvailable;
+                _capture.RecordingStopped += OnRecordingStopped;
+
+                _capture.StartRecording();
+                _isRecording = true;
+
+                RecordButton.Content = "Dừng thu âm";
+                RecordButton.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#E22134"));
+                StatusText.Text = "Đang thu âm...";
+                StatusText.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#FF7676"));
+                
+                _timeRecorded = TimeSpan.Zero;
+                TimerText.Text = "00:00:00";
+                _timer.Start();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Lỗi: {ex.Message}", "Lỗi", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+
+        private void StopRecording()
+        {
+            try
+            {
+                _isRecording = false;
+                _capture?.StopRecording();
+                _timer.Stop();
+
+                RecordButton.Content = "Bắt đầu thu âm";
+                RecordButton.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#1DB954"));
+                StatusText.Text = "Đang xử lý xuất file định dạng chuẩn, vui lòng đợi...";
+                StatusText.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#E2A234"));
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Lỗi: {ex.Message}", "Lỗi", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+
+        private void StartListening()
+        {
+            try
+            {
+                _capture = new WasapiLoopbackCapture();
+                _capture.DataAvailable += OnDataAvailable;
+                _capture.RecordingStopped += OnRecordingStopped;
+                
+                _capture.StartRecording();
+                _isListening = true;
+                _isActuallyWriting = false;
+                _autoDetectTimer.Start();
+
+                RecordButton.Content = "Dừng Auto Mai Phục";
+                RecordButton.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#E22134"));
+                StatusText.Text = "Đang chờ âm thanh...";
+                StatusText.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#1DB954"));
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Lỗi: {ex.Message}", "Lỗi", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+
+        private void StopListening()
+        {
+            try
+            {
+                _isListening = false;
+                _autoDetectTimer.Stop();
+                _capture?.StopRecording();
+                
+                lock (_writeLock)
+                {
+                    _isActuallyWriting = false;
+                }
+
+                RecordButton.Content = "Bắt đầu Auto Mai Phục";
+                RecordButton.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#1DB954"));
+                StatusText.Text = "Đã tắt Auto";
+                StatusText.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#888888"));
+                _timer.Stop();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Lỗi: {ex.Message}", "Lỗi", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+
+        private void OnDataAvailable(object? sender, WaveInEventArgs e)
+        {
+            if (_isAutoMode && _isListening)
+            {
+                float max = 0;
+                for (int i = 0; i < e.BytesRecorded; i += 4)
+                {
+                    float sample = Math.Abs(BitConverter.ToSingle(e.Buffer, i));
+                    if (sample > max) max = sample;
+                }
+
+                // Nếu có tiếng động lớn hơn 0.005 (rất nhỏ) -> bắt đầu ghi
+                if (max > 0.005f)
+                {
+                    _lastAudioTime = DateTime.Now;
+                    if (!_isActuallyWriting)
+                    {
+                        lock (_writeLock)
+                        {
+                            if (!_isActuallyWriting)
+                            {
+                                _tempWavPath = Path.Combine(Path.GetTempPath(), $"temp_whatyouhear_{Guid.NewGuid()}.wav");
+                                _writer = new WaveFileWriter(_tempWavPath, _capture!.WaveFormat);
+                                _isActuallyWriting = true;
+                                
+                                Dispatcher.BeginInvoke(() => {
+                                    StatusText.Text = "Phát hiện có tiếng! Đang thu âm...";
+                                    StatusText.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#FF7676"));
+                                    _timeRecorded = TimeSpan.Zero;
+                                    TimerText.Text = "00:00:00";
+                                    _timer.Start();
+                                });
+                            }
+                        }
+                    }
+                }
+
+                if (_isActuallyWriting)
+                {
+                    lock (_writeLock)
+                    {
+                        _writer?.Write(e.Buffer, 0, e.BytesRecorded);
+                    }
+                }
+            }
+            else if (_isRecording)
+            {
+                _writer?.Write(e.Buffer, 0, e.BytesRecorded);
+            }
+        }
+
+        private void AutoDetectTimer_Tick(object? sender, EventArgs e)
+        {
+            if (_isAutoMode && _isActuallyWriting)
+            {
+                // Nếu sau 1.5 giây mà không có âm thanh nào
+                if ((DateTime.Now - _lastAudioTime).TotalSeconds > 1.5)
+                {
+                    string outPath;
+                    string tempPath;
+
+                    lock (_writeLock)
+                    {
+                        if (!_isActuallyWriting) return;
+                        
+                        _isActuallyWriting = false;
+                        _writer?.Dispose();
+                        _writer = null;
+
+                        outPath = _outputDirectory;
+                        tempPath = _tempWavPath;
+                    }
+
+                    _timer.Stop();
+                    Task.Run(() => EncodeFile(tempPath, outPath));
+                }
+            }
+        }
+
+        private async void OnRecordingStopped(object? sender, StoppedEventArgs e)
+        {
+            lock (_writeLock)
+            {
+                _writer?.Dispose();
+                _writer = null;
+            }
+            
+            _capture?.Dispose();
+            _capture = null;
+            
+            if (e.Exception != null)
+            {
+                Dispatcher.Invoke(() =>
+                {
+                    MessageBox.Show($"Lỗi thu âm: {e.Exception.Message}", "Lỗi", MessageBoxButton.OK, MessageBoxImage.Error);
+                    StatusText.Text = "Sẵn sàng";
+                });
+                return;
+            }
+
+            if (!_isAutoMode)
+            {
+                await Task.Run(() => EncodeFile(_tempWavPath, _outputDirectory));
+            }
+        }
+
+        private void EncodeFile(string tempPath, string outDir)
+        {
+            Dispatcher.Invoke(() => {
+                StatusText.Text = "Đang xử lý xuất file...";
+                StatusText.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#E2A234"));
+            });
+
+            try
+            {
+                // Tự động sinh tên file theo ngày giờ
+                string outPath = Path.Combine(outDir, $"ThuAm_{DateTime.Now:yyyyMMdd_HHmmss}.mp3");
+
+                using (var reader = new AudioFileReader(tempPath))
+                {
+                    MediaFoundationEncoder.EncodeToMp3(reader, outPath);
+                }
+
+                if (File.Exists(tempPath)) File.Delete(tempPath);
+
+                Dispatcher.Invoke(() =>
+                {
+                    StatusText.Text = $"Đã lưu (Bấm để mở): {outPath}";
+                    StatusText.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#888888"));
+                    
+                    // Nếu đang trong chế độ Auto mai phục, hiện lại chữ chờ
+                    if (_isAutoMode && _isListening)
+                    {
+                        StatusText.Text = $"Đã lưu. Đang chờ đoạn tiếp theo...";
+                        StatusText.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#1DB954"));
+                    }
+                });
+            }
+            catch (Exception ex)
+            {
+                Dispatcher.Invoke(() =>
+                {
+                    string msg = $"Lỗi khi encode file: {ex.Message}";
+                    if (ex.Message.Contains("AAC encoders"))
+                    {
+                        msg += "\n\nWindows của bạn không hỗ trợ lưu định dạng MP4/AAC với chất lượng âm thanh hiện tại. Vui lòng bấm vào nút [...] và chọn lưu với định dạng MP3!";
+                    }
+                    MessageBox.Show(msg, "Lỗi Lưu", MessageBoxButton.OK, MessageBoxImage.Error);
+                    StatusText.Text = _isAutoMode ? "Đang chờ âm thanh..." : "Sẵn sàng";
+                });
+            }
+        }
+
+        protected override void OnClosed(EventArgs e)
+        {
+            _capture?.StopRecording();
+            base.OnClosed(e);
+        }
+        
+        private void StatusText_MouseLeftButtonUp(object sender, System.Windows.Input.MouseButtonEventArgs e)
+        {
+            if (StatusText.Text.Contains("Đã lưu"))
+            {
+                // Lấy đường dẫn từ PathTextBox cũ hoặc có thể extract thẳng nếu lưu lại path. 
+                // Cách an toàn hơn: 
+                // File mới nhất vừa được lưu thực chất nằm ở thư mục hiện tại của PathTextBox (chỉ khác đuôi/tên tí).
+                string dir = Path.GetDirectoryName(PathTextBox.Text) ?? Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+                if (Directory.Exists(dir))
+                {
+                    Process.Start("explorer.exe", dir);
+                }
+            }
+        }
+    }
+}
