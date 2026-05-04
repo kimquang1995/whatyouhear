@@ -11,6 +11,7 @@ using NAudio.Wave;
 using MessageBox = System.Windows.MessageBox;
 using ColorConverter = System.Windows.Media.ColorConverter;
 using Color = System.Windows.Media.Color;
+using Point = System.Windows.Point;
 
 namespace WhatYouHear
 {
@@ -49,18 +50,54 @@ namespace WhatYouHear
             PathTextBox.Text = _outputDirectory;
         }
 
+        // --- Custom Title Bar Logic ---
+        private void TitleBar_MouseLeftButtonDown(object sender, System.Windows.Input.MouseButtonEventArgs e)
+        {
+            if (e.ChangedButton == System.Windows.Input.MouseButton.Left)
+            {
+                this.DragMove();
+            }
+        }
+
+        private void CloseButton_Click(object sender, RoutedEventArgs e)
+        {
+            this.Close();
+        }
+
+        private void MinimizeButton_Click(object sender, RoutedEventArgs e)
+        {
+            this.WindowState = WindowState.Minimized;
+        }
+
+        // --- Gradient Brushes ---
+        private LinearGradientBrush GetGreenGradient()
+        {
+            var brush = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1) };
+            brush.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString("#1DB954"), 0));
+            brush.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString("#128C3D"), 1));
+            return brush;
+        }
+
+        private LinearGradientBrush GetRedGradient()
+        {
+            var brush = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1) };
+            brush.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString("#FF4B4B"), 0));
+            brush.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString("#D32F2F"), 1));
+            return brush;
+        }
+
         private void AutoModeCheckBox_Checked(object sender, RoutedEventArgs e)
         {
             _isAutoMode = AutoModeCheckBox.IsChecked == true;
             if (_isAutoMode)
             {
-                RecordButton.Content = _isListening ? "Dừng Auto Mai Phục" : "Bắt đầu Auto Mai Phục";
-                RecordButton.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString(_isListening ? "#E22134" : "#1DB954"));
+                RecordButton.Content = _isListening ? "DỪNG AUTO MAI PHỤC" : "BẮT ĐẦU AUTO MAI PHỤC";
+                RecordButton.Background = _isListening ? GetRedGradient() : GetGreenGradient();
             }
             else
             {
-                RecordButton.Content = _isRecording ? "Dừng thu âm" : "Bắt đầu thu âm";
-                RecordButton.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString(_isRecording ? "#E22134" : "#1DB954"));
+                RecordButton.Content = _isRecording ? "DỪNG THU ÂM" : "BẮT ĐẦU THU ÂM";
+                RecordButton.Background = _isRecording ? GetRedGradient() : GetGreenGradient();
             }
         }
 
@@ -122,8 +159,8 @@ namespace WhatYouHear
                 _capture.StartRecording();
                 _isRecording = true;
 
-                RecordButton.Content = "Dừng thu âm";
-                RecordButton.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#E22134"));
+                RecordButton.Content = "DỪNG THU ÂM";
+                RecordButton.Background = GetRedGradient();
                 StatusText.Text = "Đang thu âm...";
                 StatusText.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#FF7676"));
                 
@@ -145,8 +182,8 @@ namespace WhatYouHear
                 _capture?.StopRecording();
                 _timer.Stop();
 
-                RecordButton.Content = "Bắt đầu thu âm";
-                RecordButton.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#1DB954"));
+                RecordButton.Content = "BẮT ĐẦU THU ÂM";
+                RecordButton.Background = GetGreenGradient();
                 StatusText.Text = "Đang xử lý xuất file định dạng chuẩn, vui lòng đợi...";
                 StatusText.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#E2A234"));
             }
@@ -169,8 +206,8 @@ namespace WhatYouHear
                 _isActuallyWriting = false;
                 _autoDetectTimer.Start();
 
-                RecordButton.Content = "Dừng Auto Mai Phục";
-                RecordButton.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#E22134"));
+                RecordButton.Content = "DỪNG AUTO MAI PHỤC";
+                RecordButton.Background = GetRedGradient();
                 StatusText.Text = "Đang chờ âm thanh...";
                 StatusText.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#1DB954"));
             }
@@ -193,8 +230,8 @@ namespace WhatYouHear
                     _isActuallyWriting = false;
                 }
 
-                RecordButton.Content = "Bắt đầu Auto Mai Phục";
-                RecordButton.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#1DB954"));
+                RecordButton.Content = "BẮT ĐẦU AUTO MAI PHỤC";
+                RecordButton.Background = GetGreenGradient();
                 StatusText.Text = "Đã tắt Auto";
                 StatusText.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#888888"));
                 _timer.Stop();
@@ -368,9 +405,6 @@ namespace WhatYouHear
         {
             if (StatusText.Text.Contains("Đã lưu"))
             {
-                // Lấy đường dẫn từ PathTextBox cũ hoặc có thể extract thẳng nếu lưu lại path. 
-                // Cách an toàn hơn: 
-                // File mới nhất vừa được lưu thực chất nằm ở thư mục hiện tại của PathTextBox (chỉ khác đuôi/tên tí).
                 string dir = Path.GetDirectoryName(PathTextBox.Text) ?? Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
                 if (Directory.Exists(dir))
                 {
